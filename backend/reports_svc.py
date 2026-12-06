@@ -24,6 +24,15 @@ def dashboard(conn: sqlite3.Connection) -> dict[str, Any]:
     open_float = conn.execute(
         "SELECT COUNT(*) AS c FROM float_runs WHERE status='浮选中'"
     ).fetchone()["c"]
+    open_holds = conn.execute(
+        """
+        SELECT COUNT(*) AS c FROM production_holds h
+        WHERE h.closed=0 OR h.status!='已结案' OR TRIM(COALESCE(h.closed_at,''))=''
+        """
+    ).fetchone()["c"]
+    released = conn.execute(
+        "SELECT COUNT(*) AS c FROM loading_releases WHERE status='已放行' AND formal=1"
+    ).fetchone()["c"]
     return {
         "blanks": blanks,
         "float_sealed": sealed,
@@ -31,6 +40,8 @@ def dashboard(conn: sqlite3.Connection) -> dict[str, Any]:
         "stacks": stacks,
         "grains_in_yard": grains_left,
         "open_float_runs": open_float,
+        "open_holds": open_holds,
+        "releases": released,
         "stages": PROCESS_STAGES,
         "blurb": DOMAIN_BLURB.strip(),
     }

@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from pathlib import Path
-from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -13,9 +13,11 @@ from pydantic import BaseModel, Field
 from backend import (
     aperture_flow,
     blank_flow,
+    complaint_flow,
     cork_ref,
     density_stub,
     float_seal_flow,
+    hold_load_flow,
     identity,
     mutex,
     optic_stub,
@@ -25,21 +27,39 @@ from backend import (
     steam_flow,
     store,
 )
-from backend.db import bootstrap
+from backend.db import bootstrap, db_path
 from backend.rules import RuleError
 
 ROOT = Path(__file__).resolve().parent
 FRONTEND = ROOT / "frontend"
 
 app = FastAPI(title="软木塞浮选分选台", version="1.0.0")
-_conn: sqlite3.Connection | None = None
+
+# 每个工作线程一枚独立 SQLite 连接：装柜放行等写路径在事务/锁上互不共享句柄。
+# key = (库路径, 线程 id)，库路径变化（测试换库）时自然隔离。
+_conn_lock = threading.Lock()
+_conns: dict[tuple[str, int], sqlite3.Connection] = {}
 
 
 def conn() -> sqlite3.Connection:
-    global _conn
-    if _conn is None:
-        _conn = bootstrap()
-    return _conn
+    key = (str(db_path()), threading.get_ident())
+    with _conn_lock:
+        c = _conns.get(key)
+        if c is None:
+            c = bootstrap()
+            _conns[key] = c
+        return c
+
+
+def reset_connections() -> None:
+    """测试换库时清空线程局部连接池。"""
+    with _conn_lock:
+        for c in _conns.values():
+            try:
+                c.close()
+            except Exception:
+                pass
+        _conns.clear()
 
 
 @app.on_event("startup")
@@ -410,6 +430,183 @@ def api_ship(
 def api_ship_list(authorization: str | None = Header(None), x_token: str | None = Header(None)):
     _user(authorization, x_token)
     return {"ok": True, "items": ship_flow.list_orders(conn())}
+
+
+# ---------------------------------------------------------------- 客诉扣留 / 装柜放行
+
+
+class ComplaintOpen(BaseModel):
+    complaint_code: str
+    customer: str
+    stack_id: int
+    subject: str = ""
+    severity: str = "一般"
+
+
+@app.post("/api/complaints")
+def api_complaint_open(
+    body: ComplaintOpen,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    u = _user(authorization, x_token, write=True)
+    item = complaint_flow.open_complaint(
+        conn(),
+        complaint_code=body.complaint_code,
+        customer=body.customer,
+        stack_id=body.stack_id,
+        subject=body.subject,
+        severity=body.severity,
+        operator=u["username"],
+    )
+    return {"ok": True, "item": item}
+
+
+@app.get("/api/complaints")
+def api_complaints(authorization: str | None = Header(None), x_token: str | None = Header(None)):
+    _user(authorization, x_token)
+    return {"ok": True, "items": complaint_flow.list_complaints(conn())}
+
+
+class HoldOpen(BaseModel):
+    hold_code: str
+    complaint_id: int
+    reason: str = ""
+    note: str = ""
+
+
+@app.post("/api/holds")
+def api_hold_open(
+    body: HoldOpen,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    u = _user(authorization, x_token, write=True)
+    item = complaint_flow.open_hold(
+        conn(),
+        hold_code=body.hold_code,
+        complaint_id=body.complaint_id,
+        reason=body.reason,
+        note=body.note,
+        operator=u["username"],
+    )
+    return {"ok": True, "item": item}
+
+
+@app.post("/api/holds/{hold_id}/close")
+def api_hold_close(
+    hold_id: int,
+    body: dict | None = None,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    u = _user(authorization, x_token, write=True)
+    note = str((body or {}).get("note", ""))
+    return {
+        "ok": True,
+        "item": complaint_flow.close_hold(conn(), hold_id=hold_id, operator=u["username"], note=note),
+    }
+
+
+@app.get("/api/holds")
+def api_holds(authorization: str | None = Header(None), x_token: str | None = Header(None)):
+    _user(authorization, x_token)
+    items = complaint_flow.list_holds(conn())
+    for it in items:
+        # 页面口径以真结案为准，避免假已结案在扣留页被显示成「已结案」
+        it["closed_effective"] = 1 if hold_load_flow.hold_is_closed(it) else 0
+    return {"ok": True, "items": items}
+
+
+class ReleaseBody(BaseModel):
+    load_code: str
+    hold_id: int
+    container_code: str
+    grains: int
+
+
+@app.post("/api/loads/release")
+def api_load_release(
+    body: ReleaseBody,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    u = _user(authorization, x_token, write=True)
+    item = hold_load_flow.release_load(
+        conn(),
+        load_code=body.load_code,
+        hold_id=body.hold_id,
+        container_code=body.container_code,
+        grains=body.grains,
+        operator=u["username"],
+    )
+    return {"ok": True, "item": item}
+
+
+class InterceptBody(BaseModel):
+    hold_id: int
+    container_code: str
+    grains: int
+    note: str = ""
+
+
+@app.post("/api/loads/intercept")
+def api_load_intercept(
+    body: InterceptBody,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    u = _user(authorization, x_token, write=True)
+    item = hold_load_flow.intercept_load(
+        conn(),
+        hold_id=body.hold_id,
+        container_code=body.container_code,
+        grains=body.grains,
+        note=body.note,
+        operator=u["username"],
+    )
+    return {"ok": True, "item": item, "intercepted": True}
+
+
+class ApplyInterceptBody(BaseModel):
+    intercept_id: int
+    load_code: str
+
+
+@app.post("/api/loads/intercepts/{intercept_id}/apply")
+def api_apply_intercept(
+    intercept_id: int,
+    body: ApplyInterceptBody,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    u = _user(authorization, x_token, write=True)
+    item = hold_load_flow.apply_intercept(
+        conn(), intercept_id=intercept_id, load_code=body.load_code, operator=u["username"]
+    )
+    return {"ok": True, "item": item}
+
+
+@app.get("/api/loads")
+def api_loads(authorization: str | None = Header(None), x_token: str | None = Header(None)):
+    _user(authorization, x_token)
+    return {
+        "ok": True,
+        "items": hold_load_flow.list_releases(conn()),
+        "intercepts": hold_load_flow.list_intercepts(conn()),
+    }
+
+
+@app.get("/api/loads/board")
+def api_load_board(authorization: str | None = Header(None), x_token: str | None = Header(None)):
+    _user(authorization, x_token)
+    return {"ok": True, "items": hold_load_flow.load_board(conn())}
+
+
+@app.get("/api/doors")
+def api_doors(authorization: str | None = Header(None), x_token: str | None = Header(None)):
+    _user(authorization, x_token)
+    return {"ok": True, "items": hold_load_flow.list_doors(conn())}
 
 
 @app.get("/api/stubs/density")

@@ -15,6 +15,7 @@ table.data { width:100%;border-collapse:collapse;font-size:.86rem; }
 table.data th { text-align:left;background:#e4f2ed;color:#1a5248;padding:.45rem; }
 table.data td { padding:.4rem .45rem;border-bottom:1px solid #eee3d0; }
 .badge { display:inline-block;padding:.12rem .45rem;border-radius:6px;font-size:.75rem;background:#d4ebe4;color:#1a5248; }
+.badge.bad { background:#f3d9c8;color:#8a3a1a; }
 .login-wrap { max-width:360px;margin:4rem auto;padding:2rem;background:#fff9f0;border-radius:14px;border:1px solid #d9cdb8; }
 .login-wrap input { width:100%;margin:.35rem 0;padding:.5rem;border:1px solid #c9bda8;border-radius:6px; }
 .btn { background:#1f6b5c;color:#fff;border:none;padding:.5rem 1rem;border-radius:8px;cursor:pointer; }

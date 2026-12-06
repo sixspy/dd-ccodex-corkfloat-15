@@ -20,9 +20,10 @@ def db_path() -> Path:
 def connect(path: Path | None = None) -> sqlite3.Connection:
     p = path or db_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(p), check_same_thread=False)
+    conn = sqlite3.connect(str(p), check_same_thread=False, timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 30000")
     return conn
 
 
@@ -165,12 +166,88 @@ CREATE TABLE IF NOT EXISTS policy_audit (
   at TEXT NOT NULL
 );
 
+-- corkfloat-15：客诉扣留 / 装柜放行 / 柜门台账
+CREATE TABLE IF NOT EXISTS complaints (
+  id INTEGER PRIMARY KEY,
+  complaint_code TEXT NOT NULL UNIQUE,
+  customer TEXT NOT NULL,
+  stack_id INTEGER NOT NULL REFERENCES finish_stacks(id),
+  subject TEXT NOT NULL DEFAULT '',
+  severity TEXT NOT NULL DEFAULT '一般',
+  status TEXT NOT NULL DEFAULT '受理中',
+  opened_at TEXT NOT NULL,
+  closed_at TEXT DEFAULT '',
+  operator TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS production_holds (
+  id INTEGER PRIMARY KEY,
+  hold_code TEXT NOT NULL UNIQUE,
+  complaint_id INTEGER REFERENCES complaints(id),
+  stack_id INTEGER NOT NULL REFERENCES finish_stacks(id),
+  reason TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT '扣留中',
+  closed INTEGER NOT NULL DEFAULT 0,
+  closed_at TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  operator TEXT DEFAULT '',
+  note TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS loading_releases (
+  id INTEGER PRIMARY KEY,
+  load_code TEXT NOT NULL UNIQUE,
+  hold_id INTEGER NOT NULL REFERENCES production_holds(id),
+  stack_id INTEGER NOT NULL REFERENCES finish_stacks(id),
+  container_code TEXT NOT NULL,
+  grains INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT '已放行',
+  formal INTEGER NOT NULL DEFAULT 1,
+  released_at TEXT NOT NULL,
+  operator TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS container_doors (
+  id INTEGER PRIMARY KEY,
+  container_code TEXT NOT NULL,
+  load_id INTEGER REFERENCES loading_releases(id),
+  opened INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL DEFAULT '关闭',
+  at TEXT NOT NULL,
+  operator TEXT DEFAULT '',
+  note TEXT DEFAULT ''
+);
+
+-- 乙方案：客诉扣留未结案时的「扣留拦截匣」。正式装柜单不在此表。
+CREATE TABLE IF NOT EXISTS loading_intercepts (
+  id INTEGER PRIMARY KEY,
+  hold_id INTEGER NOT NULL REFERENCES production_holds(id),
+  stack_id INTEGER NOT NULL REFERENCES finish_stacks(id),
+  container_code TEXT NOT NULL,
+  grains INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT '拦截中',
+  requested_at TEXT NOT NULL,
+  operator TEXT DEFAULT '',
+  note TEXT DEFAULT ''
+);
+
 CREATE INDEX IF NOT EXISTS idx_blanks_status ON cork_blanks(status);
 CREATE INDEX IF NOT EXISTS idx_seals_blank ON float_seals(blank_id, sealed);
 CREATE INDEX IF NOT EXISTS idx_aperture_blank ON aperture_picks(blank_id, mode);
 CREATE INDEX IF NOT EXISTS idx_steam_blank ON steam_batches(blank_id, closed);
 CREATE INDEX IF NOT EXISTS idx_stacks_blank ON finish_stacks(blank_id);
 CREATE INDEX IF NOT EXISTS idx_ship_stack ON ship_orders(stack_id);
+CREATE INDEX IF NOT EXISTS idx_holds_stack ON production_holds(stack_id, closed);
+CREATE INDEX IF NOT EXISTS idx_holds_complaint ON production_holds(complaint_id, closed);
+CREATE INDEX IF NOT EXISTS idx_releases_hold ON loading_releases(hold_id, formal);
+CREATE INDEX IF NOT EXISTS idx_doors_container ON container_doors(container_code, opened);
+CREATE INDEX IF NOT EXISTS idx_intercepts_hold ON loading_intercepts(hold_id, status);
+-- 一柜一正式装柜单：并发双放时由数据库兜底
+CREATE UNIQUE INDEX IF NOT EXISTS idx_releases_container_live
+  ON loading_releases(container_code) WHERE status='已放行';
+-- 一扣留一正式装柜单：同扣留争用双放也只能成一
+CREATE UNIQUE INDEX IF NOT EXISTS idx_releases_hold_live
+  ON loading_releases(hold_id) WHERE status='已放行' AND formal=1;
 """
 
 
@@ -179,6 +256,10 @@ def _migrate_extras(conn: sqlite3.Connection) -> None:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(cork_blanks)")}
     if "origin_year" not in cols:
         conn.execute("ALTER TABLE cork_blanks ADD COLUMN origin_year INTEGER DEFAULT 2024")
+    # corkfloat-15：扣留的真实结案时间与状态列由 SCHEMA 建表时自带；老库补状态列
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(production_holds)")}
+    if "closed_at" not in cols:
+        conn.execute("ALTER TABLE production_holds ADD COLUMN closed_at TEXT DEFAULT ''")
 
 
 def apply_schema(conn: sqlite3.Connection) -> None:
@@ -225,6 +306,11 @@ def load_seed(conn: sqlite3.Connection, path: Path | None = None) -> None:
         ("steam_batches", "steam_batches"),
         ("finish_stacks", "finish_stacks"),
         ("ship_orders", "ship_orders"),
+        ("complaints", "complaints"),
+        ("production_holds", "production_holds"),
+        ("loading_releases", "loading_releases"),
+        ("container_doors", "container_doors"),
+        ("loading_intercepts", "loading_intercepts"),
     ):
         rows = data.get(key, [])
         if rows and conn.execute(f"SELECT COUNT(*) AS c FROM {table}").fetchone()["c"] == 0:

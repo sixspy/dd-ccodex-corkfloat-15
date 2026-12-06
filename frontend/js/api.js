@@ -43,6 +43,27 @@ const CorkApi = {
   stackPlace(body) { return this.json('/api/stacks', { method: 'POST', body: JSON.stringify(body) }); },
   ship(body) { return this.json('/api/ship/orders', { method: 'POST', body: JSON.stringify(body) }); },
   ships() { return this.json('/api/ship/orders'); },
+  complaints() { return this.json('/api/complaints'); },
+  complaintOpen(body) { return this.json('/api/complaints', { method: 'POST', body: JSON.stringify(body) }); },
+  holds() { return this.json('/api/holds'); },
+  holdOpen(body) { return this.json('/api/holds', { method: 'POST', body: JSON.stringify(body) }); },
+  holdClose(id, note) {
+    return this.json(`/api/holds/${id}/close`, {
+      method: 'POST',
+      body: JSON.stringify({ note: note || '' }),
+    });
+  },
+  loads() { return this.json('/api/loads'); },
+  loadBoard() { return this.json('/api/loads/board'); },
+  loadRelease(body) { return this.json('/api/loads/release', { method: 'POST', body: JSON.stringify(body) }); },
+  loadIntercept(body) { return this.json('/api/loads/intercept', { method: 'POST', body: JSON.stringify(body) }); },
+  loadApply(id, loadCode) {
+    return this.json(`/api/loads/intercepts/${id}/apply`, {
+      method: 'POST',
+      body: JSON.stringify({ intercept_id: id, load_code: loadCode }),
+    });
+  },
+  doors() { return this.json('/api/doors'); },
   stubs() { return Promise.all([this.json('/api/stubs/density'), this.json('/api/stubs/optic')]); },
   handbook() { return this.json('/api/handbook'); },
   blankDetail(id) { return this.json(`/api/blanks/${id}`); },

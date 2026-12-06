@@ -76,6 +76,8 @@ createApp({
       <button class="nav-btn" :class="{active: tab==='steam'}" @click="setTab('steam')">蒸煮消毒</button>
       <button class="nav-btn" :class="{active: tab==='stack'}" @click="setTab('stack')">成品垛位</button>
       <button class="nav-btn" :class="{active: tab==='ship'}" @click="setTab('ship')">出库扣粒</button>
+      <button class="nav-btn" :class="{active: tab==='hold'}" @click="setTab('hold')">客诉扣留</button>
+      <button class="nav-btn" :class="{active: tab==='load'}" @click="setTab('load')">装柜放行</button>
       <button class="nav-btn" :class="{active: tab==='book'}" @click="setTab('book')">手册空桩</button>
       <button class="nav-btn" style="margin-top:auto" @click="logout">退出</button>
     </aside>
@@ -86,6 +88,8 @@ createApp({
         <div class="stat"><span>已封存</span><strong>{{dash.float_sealed}}</strong></div>
         <div class="stat"><span>正式检选</span><strong>{{dash.formal_picks}}</strong></div>
         <div class="stat"><span>在垛粒</span><strong>{{dash.grains_in_yard}}</strong></div>
+        <div class="stat"><span>未结扣留</span><strong>{{dash.open_holds}}</strong></div>
+        <div class="stat"><span>正式装柜</span><strong>{{dash.releases}}</strong></div>
         <p style="margin-top:.8rem;font-size:.88rem;line-height:1.55;color:#3d4f45">{{dash.blurb}}</p>
         <p style="margin-top:.5rem;font-size:.85rem;color:#5a6b60">主链：冲坯 → 浮选封存 → 孔径检选 → 蒸煮消毒 → 成品垛位 → 出库扣粒</p>
       </div>
@@ -95,6 +99,8 @@ createApp({
       <ViewSteamDesk v-if="tab==='steam'" :can-write="canWrite" />
       <ViewStackDesk v-if="tab==='stack'" :can-write="canWrite" :dash="dash" />
       <ViewShipDesk v-if="tab==='ship'" :can-write="canWrite" />
+      <ViewHoldDesk v-if="tab==='hold'" :can-write="canWrite" />
+      <ViewLoadDesk v-if="tab==='load'" :can-write="canWrite" />
       <ViewHandbookPanel v-if="tab==='book'" />
     </main>
   </div>
@@ -106,5 +112,7 @@ createApp({
   .component("ViewSteamDesk", ViewSteamDesk)
   .component("ViewStackDesk", ViewStackDesk)
   .component("ViewShipDesk", ViewShipDesk)
+  .component("ViewHoldDesk", ViewHoldDesk)
+  .component("ViewLoadDesk", ViewLoadDesk)
   .component("ViewHandbookPanel", ViewHandbookPanel)
   .mount("#app");

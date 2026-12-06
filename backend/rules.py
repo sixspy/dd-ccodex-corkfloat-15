@@ -93,4 +93,6 @@ PROCESS_STAGES = [
     {"order": 4, "code": "steam", "name": "蒸煮消毒", "gate": "合格正式检选才可结批"},
     {"order": 5, "code": "stack", "name": "成品垛位", "gate": "消毒结批后方可入垛"},
     {"order": 6, "code": "ship", "name": "出库发运", "gate": "结批垛位方可扣粒"},
+    {"order": 7, "code": "hold", "name": "客诉扣留", "gate": "客诉受理后整垛扣留"},
+    {"order": 8, "code": "load", "name": "装柜放行", "gate": "扣留结案后方可放行装柜"},
 ]
